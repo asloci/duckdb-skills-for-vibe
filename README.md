@@ -113,16 +113,4 @@ REPLACE|skills/*/SKILL.md|Claude|Vibe
 
 To add a new transformation, add a line to `vibe-transforms.conf`.
 
-### Why not a true fork?
-
-This repo was created by copying files, not via GitHub's fork button. This means:
-- No shared git history with upstream
-- `git merge upstream/main` won't work naturally
-- The sync script handles this by copying files directly
-
-To convert to a true fork, you would need to rebase your history onto upstream's.
-
-## Considerations
-
-- The temperature for mistral-medium-3.5 is set to 1.0 by default.
-  Consider modifying the temperature to 0.7 or lower at `~/.vibe/config.toml`.
+> Note: this repo shares no git history with upstream, so syncing is file-based (`sync-upstream.sh`), not `git merge`.
