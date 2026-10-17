@@ -1,210 +1,426 @@
 #!/bin/bash
 
-# sync-upstream.sh - Sync with upstream duckdb/duckdb-skills
-# This script helps you keep your Vibe-compatible duckdb-skills fork
-# updated with the latest changes from the original repository.
+# sync-upstream.sh - Sync duckdb-skills-for-vibe with upstream duckdb/duckdb-skills
 #
-# Usage: ./sync-upstream.sh
+# This script keeps your Vibe-compatible fork updated with the latest changes
+# from the original Claude-centric repository. It applies Vibe-specific
+# transformations defined in vibe-transforms.conf.
+#
+# Usage:
+#   ./sync-upstream.sh           Interactive sync (default)
+#   ./sync-upstream.sh --check   Report drift without modifying files
+#   ./sync-upstream.sh --dry-run Show what would change without modifying
+#   ./sync-upstream.sh --force   Sync without confirmation prompts
+#
+# Configuration:
+#   vibe-transforms.conf - Declarative Claude→Vibe transformations
+#   Format: DIRECTIVE|file-glob|search|replace
+#   Directives: EXCLUDE (skip file), REPLACE (text substitution)
 
-set -e
+set -eo pipefail
 
+# --- Configuration ---
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM="upstream"
 UPSTREAM_REPO="https://github.com/duckdb/duckdb-skills.git"
 BRANCH="main"
+TRANSFORMS_FILE="$REPO_DIR/vibe-transforms.conf"
+
+# --- Parse arguments ---
+MODE="interactive"
+for arg in "$@"; do
+    case "$arg" in
+        --check)   MODE="check" ;;
+        --dry-run) MODE="dry-run" ;;
+        --force)   MODE="force" ;;
+        --help|-h)
+            echo "Usage: $0 [--check|--dry-run|--force]"
+            echo ""
+            echo "  --check    Report drift between local and upstream without modifying"
+            echo "  --dry-run  Show what would change without modifying files"
+            echo "  --force    Sync without confirmation prompts"
+            echo "  (default)  Interactive sync with confirmation"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg"
+            echo "Run '$0 --help' for usage."
+            exit 1
+            ;;
+    esac
+done
+
+# --- Helpers ---
+log_info()  { echo "  $1"; }
+log_ok()    { echo "  ✓ $1"; }
+log_warn()  { echo "  ⚠ $1"; }
+log_error() { echo "  ✗ $1" >&2; }
+log_step()  { echo ""; echo "── $1 ──"; }
+
+# Read transforms config into arrays
+declare -a EXCLUDE_PATTERNS=()
+declare -a REPLACE_FILES=()
+declare -a REPLACE_SEARCH=()
+declare -a REPLACE_REPLACE=()
+
+load_transforms() {
+    if [ ! -f "$TRANSFORMS_FILE" ]; then
+        log_error "Transforms file not found: $TRANSFORMS_FILE"
+        exit 1
+    fi
+
+    local line directive file_glob search replace
+    while IFS='|' read -r directive file_glob search replace || [ -n "$directive" ]; do
+        # Skip comments and blank lines
+        [[ "$directive" =~ ^[[:space:]]*# ]] && continue
+        [[ -z "${directive// }" ]] && continue
+
+        case "$directive" in
+            EXCLUDE)
+                EXCLUDE_PATTERNS+=("$file_glob")
+                ;;
+            REPLACE)
+                REPLACE_FILES+=("$file_glob")
+                REPLACE_SEARCH+=("$search")
+                REPLACE_REPLACE+=("$replace")
+                ;;
+            *)
+                log_warn "Unknown directive in $TRANSFORMS_FILE: $directive"
+                ;;
+        esac
+    done < "$TRANSFORMS_FILE"
+
+    log_ok "Loaded ${#EXCLUDE_PATTERNS[@]} exclude patterns, ${#REPLACE_FILES[@]} replace rules"
+}
+
+# Check if a file matches any exclude pattern
+is_excluded() {
+    local file="$1"
+    local pattern
+    for pattern in "${EXCLUDE_PATTERNS[@]}"; do
+        # Use bash glob matching
+        if [[ "$file" == $pattern ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Apply transformations to content (for comparison)
+# Args: content, file_path (for glob matching)
+# Returns: transformed content on stdout
+transform_content() {
+    local content="$1"
+    local file_path="$2"
+    local i search replace file_glob
+
+    for i in "${!REPLACE_FILES[@]}"; do
+        file_glob="${REPLACE_FILES[$i]}"
+        search="${REPLACE_SEARCH[$i]}"
+        replace="${REPLACE_REPLACE[$i]}"
+
+        # Check if file matches the glob pattern
+        if [[ "$file_path" == $file_glob ]]; then
+            # Escape all regex metacharacters for sed (BRE)
+            # Also escape & and the delimiter | for the replacement
+            local search_esc replace_esc
+            search_esc=$(printf '%s' "$search" | sed 's/[.[\*^$()+?{|&/]/\\&/g')
+            replace_esc=$(printf '%s' "$replace" | sed 's/[&/|]/\\&/g')
+            content=$(printf '%s' "$content" | sed "s|$search_esc|$replace_esc|g")
+        fi
+    done
+
+    printf '%s' "$content"
+}
+
+# Apply transformations to a file
+apply_transforms() {
+    local file="$1"
+    local modified=false
+    local content
+
+    content=$(cat "$file")
+    local transformed
+    transformed=$(transform_content "$content" "$file")
+
+    if [ "$content" != "$transformed" ]; then
+        printf '%s' "$transformed" > "$file"
+        modified=true
+        log_info "Transformed: $file"
+    fi
+
+    $modified && return 0 || return 1
+}
+
+# --- Main ---
+cd "$REPO_DIR"
 
 echo "=========================================="
-echo "DuckDB Skills Sync Script for Vibe"
+echo "DuckDB Skills Sync for Vibe"
 echo "=========================================="
-echo ""
-echo "Current directory: $REPO_DIR"
+echo "Mode: $MODE"
+echo "Repo: $REPO_DIR"
 echo ""
 
-# Step 1: Check if we're in the right directory
+# Step 1: Verify git repo
 if [ ! -d "$REPO_DIR/.git" ]; then
-    echo "ERROR: Not in a git repository. Please run from the repo root."
+    log_error "Not in a git repository. Run from the repo root."
     exit 1
 fi
 
-# Step 2: Verify upstream is set up
-if ! git remote | grep -q "$UPSTREAM"; then
-    echo "Setting up upstream remote..."
-    git remote add $UPSTREAM $UPSTREAM_REPO
-    echo "✓ Upstream remote added: $UPSTREAM"
-else
-    echo "✓ Upstream remote exists: $(git remote get-url $UPSTREAM)"
+# Step 2: Setup upstream remote if needed
+if ! git remote | grep -q "^$UPSTREAM$"; then
+    log_step "Setting up upstream remote"
+    git remote add "$UPSTREAM" "$UPSTREAM_REPO"
+    log_ok "Added upstream remote: $UPSTREAM_REPO"
 fi
 
-echo ""
-echo "------------------------------------------"
-echo "Step 1: Fetching latest from upstream..."
-echo "------------------------------------------"
-git fetch $UPSTREAM
+# Step 3: Fetch upstream
+log_step "Fetching upstream"
+git fetch "$UPSTREAM" 2>&1 | sed 's/^/  /'
+log_ok "Fetched $UPSTREAM/$BRANCH"
 
-# Step 3: Check if there are changes
-LOCAL=$(git rev-parse @)
-REMOTE=$(git rev-parse "$UPSTREAM/$BRANCH")
-BASE=$(git merge-base @ "$UPSTREAM/$BRANCH" 2>/dev/null || echo "")
+# Step 4: Load transforms
+log_step "Loading transforms"
+load_transforms
 
-if [ "$LOCAL" = "$REMOTE" ]; then
-    echo "✓ Your repo is already up to date with upstream!"
-    echo ""
-    echo "Nothing to sync."
-    exit 0
-elif [ -z "$BASE" ]; then
-    # No common ancestor - fork was created fresh
-    echo "⚠ No common history with upstream (fork was created fresh)."
-    echo "  Will compare directly with upstream."
-    echo "✓ Upstream has changes."
-else
-    echo "✓ Upstream has changes you don't have locally."
+# Step 5: Determine what changed upstream
+log_step "Analyzing upstream changes"
+
+# Get list of files in upstream skills/ (bash 3.2 compatible)
+UPSTREAM_FILES=()
+while IFS= read -r line; do
+    [ -n "$line" ] && UPSTREAM_FILES+=("$line")
+done < <(git ls-tree -r --name-only "$UPSTREAM/$BRANCH" -- skills/ 2>/dev/null || true)
+
+if [ ${#UPSTREAM_FILES[@]} -eq 0 ]; then
+    log_error "Could not list files from upstream. Check that $UPSTREAM/$BRANCH exists."
+    exit 1
 fi
 
-echo ""
-echo "------------------------------------------"
-echo "Step 2: Checking for changes..."
-echo "------------------------------------------"
-echo ""
-echo "Upstream commit: $(git log -1 --oneline $UPSTREAM/$BRANCH)"
-echo "Local commit:   $(git log -1 --oneline @)"
-echo ""
+log_info "Upstream has ${#UPSTREAM_FILES[@]} files in skills/"
 
-# Step 4: Show what will change
-echo "Files changed in upstream:"
-if [ -z "$BASE" ]; then
-    # No common history - list all files in upstream skills
-    echo "(Your fork was created fresh, so all upstream skills are 'new' for you)"
-    git ls-tree -r --name-only "$UPSTREAM/$BRANCH" -- skills/ | sed 's/^/  new: /' || echo "  (Could not list files - check upstream branch)"
-else
-    git diff --name-status "$BASE".."$UPSTREAM/$BRANCH" -- skills/ || echo "  (Could not diff - check branches)"
-fi
+# Categorize files
+declare -a NEW_FILES=()
+declare -a CHANGED_FILES=()
+declare -a UNCHANGED_FILES=()
+declare -a EXCLUDED_FILES=()
+declare -a TRANSFORM_NEEDED=()
 
-echo ""
-echo "------------------------------------------"
-echo "Step 3: Review and confirm"
-echo "------------------------------------------"
-echo ""
-echo "This script will:"
-echo "  1. Merge changes from upstream/$BRANCH"
-echo "  2. Apply Vibe-specific modifications:"
-echo "     - Replace .claude with .vibe in paths"
-echo "     - Replace Claude with Vibe in descriptions"
-echo "  3. Commit the changes"
-echo ""
-echo "WARNING: This will modify your local repository."
-echo "         If you have uncommitted changes, they may be overwritten."
-echo ""
-
-read -p "Do you want to proceed with the sync? (y/n): " -n 1 -r
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    echo ""
-    echo "Sync cancelled."
-    exit 0
-fi
-
-echo ""
-echo "------------------------------------------"
-echo "Step 4: Merging upstream changes..."
-echo "------------------------------------------"
-
-# Merge upstream changes
-if [ -z "$BASE" ]; then
-    # No common history - need to copy files manually
-    echo "No common history detected. Copying files from upstream..."
-    
-    # Create a temp directory to check out upstream files
-    TEMP_DIR=$(mktemp -d)
-    git clone --depth 1 --branch $BRANCH $UPSTREAM_REPO $TEMP_DIR 2>/dev/null
-    
-    # Copy skills directory (overwrite existing files)
-    if [ -d "$TEMP_DIR/skills" ]; then
-        cp -rf $TEMP_DIR/skills/* skills/
-        echo "✓ Copied skills from upstream"
-    else
-        echo "✗ Could not find skills directory in upstream"
+for file in "${UPSTREAM_FILES[@]}"; do
+    # Check if excluded
+    if is_excluded "$file"; then
+        EXCLUDED_FILES+=("$file")
+        continue
     fi
-    
-    # Clean up
-    rm -rf $TEMP_DIR
-else
-    # Normal merge
-    git merge "$UPSTREAM/$BRANCH" --no-edit
-    echo "✓ Merged upstream changes"
-fi
 
-echo ""
+    # Check if file exists locally
+    if [ ! -f "$file" ]; then
+        NEW_FILES+=("$file")
+        continue
+    fi
 
-# Step 5: Apply Vibe-specific modifications
-echo "------------------------------------------"
-echo "Step 5: Applying Vibe-specific modifications"
-echo "------------------------------------------"
-echo ""
+    # Compare content: get upstream version, apply transforms, compare with local
+    upstream_content=$(git show "$UPSTREAM/$BRANCH:$file" 2>/dev/null) || continue
+    local_content=$(cat "$file")
+    transformed_content=$(transform_content "$upstream_content" "$file")
 
-# List of files that need modification
-FILES_TO_MODIFY=(
-    "skills/read-memories/SKILL.md"
-    "skills/convert-file/SKILL.md"
-)
-
-for file in "${FILES_TO_MODIFY[@]}"; do
-    if [ -f "$file" ]; then
-        echo "Modifying: $file"
-        
-        # Special handling for read-memories (full path replacement)
-        if [[ "$file" == *"read-memories/SKILL.md"* ]]; then
-            # Replace .claude/projects with .vibe/logs/session
-            sed -i.bak 's#\.claude/projects#\.vibe/logs/session#g' "$file" && rm -f "$file.bak"
-            sed -i.bak 's#/claude/projects#/vibe/logs/session#g' "$file" && rm -f "$file.bak"
-        fi
-        
-        # General replacements for all files
-        sed -i.bak 's#\.claude#\.vibe#g' "$file" && rm -f "$file.bak"
-        sed -i.bak 's#/claude#/vibe#g' "$file" && rm -f "$file.bak"
-        # Replace Claude Code with Vibe
-        sed -i.bak 's#Claude Code#Vibe#g' "$file" && rm -f "$file.bak"
-        sed -i.bak 's#Claude#Vibe#g' "$file" && rm -f "$file.bak"
-        echo "  ✓ Applied modifications"
+    if [ "$transformed_content" = "$local_content" ]; then
+        UNCHANGED_FILES+=("$file")
     else
-        echo "  ! File not found: $file (may have been added/removed)"
+        CHANGED_FILES+=("$file")
     fi
 done
 
-echo ""
-echo "------------------------------------------"
-echo "Step 6: Review changes before committing"
-echo "------------------------------------------"
-git status
-echo ""
-git diff --stat
+# Also check for local files that don't exist upstream (deleted upstream)
+declare -a DELETED_UPSTREAM=()
+while IFS= read -r file; do
+    if ! git cat-file -e "$UPSTREAM/$BRANCH:$file" 2>/dev/null; then
+        if ! is_excluded "$file"; then
+            DELETED_UPSTREAM+=("$file")
+        fi
+    fi
+done < <(find skills -type f 2>/dev/null || true)
 
+# --- Report ---
 echo ""
-echo "------------------------------------------"
-echo "Step 7: Commit the sync"
-echo "------------------------------------------"
+echo "=========================================="
+echo "Sync Analysis"
+echo "=========================================="
+echo ""
+echo "Upstream commit: $(git log -1 --oneline "$UPSTREAM/$BRANCH")"
+echo "Local commit:    $(git log -1 --oneline HEAD)"
+echo ""
+echo "Files in upstream: ${#UPSTREAM_FILES[@]}"
+echo "  New (not in local):     ${#NEW_FILES[@]}"
+echo "  Changed (needs update): ${#CHANGED_FILES[@]}"
+echo "  Unchanged:              ${#UNCHANGED_FILES[@]}"
+echo "  Excluded (Claude-only): ${#EXCLUDED_FILES[@]}"
+echo "  Deleted upstream:       ${#DELETED_UPSTREAM[@]}"
+echo ""
 
-read -p "Do you want to commit these changes? (y/n): " -n 1 -r
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+if [ ${#NEW_FILES[@]} -gt 0 ]; then
+    echo "New files from upstream:"
+    for f in "${NEW_FILES[@]}"; do echo "  + $f"; done
     echo ""
-    echo "Changes not committed. You can review and commit manually."
+fi
+
+if [ ${#CHANGED_FILES[@]} -gt 0 ]; then
+    echo "Changed files (need sync):"
+    for f in "${CHANGED_FILES[@]}"; do echo "  ~ $f"; done
+    echo ""
+fi
+
+if [ ${#DELETED_UPSTREAM[@]} -gt 0 ]; then
+    echo "Files deleted upstream (consider removing):"
+    for f in "${DELETED_UPSTREAM[@]}"; do echo "  - $f"; done
+    echo ""
+fi
+
+if [ ${#EXCLUDED_FILES[@]} -gt 0 ]; then
+    echo "Excluded files (Claude-specific, skipped):"
+    for f in "${EXCLUDED_FILES[@]}"; do echo "  ✗ $f"; done
+    echo ""
+fi
+
+# --- Check mode: report only ---
+if [ "$MODE" = "check" ]; then
+    echo "=========================================="
+    if [ ${#NEW_FILES[@]} -eq 0 ] && [ ${#CHANGED_FILES[@]} -eq 0 ] && [ ${#DELETED_UPSTREAM[@]} -eq 0 ]; then
+        echo "✓ Local repo is in sync with upstream"
+    else
+        echo "⚠ Local repo is out of sync with upstream"
+        echo "  Run './sync-upstream.sh' to sync"
+    fi
+    echo "=========================================="
     exit 0
 fi
 
-echo ""
-Commit message="Merge upstream and apply Vibe modifications"
-if [ -n "$(git log -1 --oneline $UPSTREAM/$BRANCH)" ]; then
-    Commit message="Merge upstream ($UPSTREAM/$BRANCH) and apply Vibe modifications"
+# --- Determine if sync is needed ---
+if [ ${#NEW_FILES[@]} -eq 0 ] && [ ${#CHANGED_FILES[@]} -eq 0 ] && [ ${#DELETED_UPSTREAM[@]} -eq 0 ]; then
+    echo "=========================================="
+    echo "✓ Already up to date with upstream"
+    echo "=========================================="
+    exit 0
 fi
 
-git add -A
-git commit -m "$Commit message"
+# --- Dry-run mode: show what would happen ---
+if [ "$MODE" = "dry-run" ]; then
+    echo "=========================================="
+    echo "Dry Run - Would perform these actions:"
+    echo "=========================================="
+    echo ""
+    for f in "${NEW_FILES[@]}"; do
+        echo "  Would copy: $f"
+    done
+    for f in "${CHANGED_FILES[@]}"; do
+        echo "  Would update: $f"
+    done
+    for f in "${DELETED_UPSTREAM[@]}"; do
+        echo "  Would delete: $f"
+    done
+    echo ""
+    echo "  Would apply Vibe transforms from $TRANSFORMS_FILE"
+    echo ""
+    echo "Run without --dry-run to apply changes."
+    exit 0
+fi
+
+# --- Interactive confirmation ---
+if [ "$MODE" = "interactive" ]; then
+    echo "=========================================="
+    echo "This will modify your local repository."
+    echo "=========================================="
+    echo ""
+    read -p "Proceed with sync? (y/n): " -n 1 -r
+    echo ""
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        echo "Sync cancelled."
+        exit 0
+    fi
+fi
+
+# --- Perform sync ---
+log_step "Syncing files from upstream"
+
+# Create temp directory for upstream checkout
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+# Shallow clone upstream for file access
+git clone --depth 1 --branch "$BRANCH" "$UPSTREAM_REPO" "$TEMP_DIR" 2>&1 | sed 's/^/  /' || {
+    log_error "Failed to clone upstream"
+    exit 1
+}
+
+# Copy new and changed files
+SYNCED=0
+for file in "${NEW_FILES[@]}" "${CHANGED_FILES[@]}"; do
+    if [ -f "$TEMP_DIR/$file" ]; then
+        mkdir -p "$(dirname "$file")"
+        cp "$TEMP_DIR/$file" "$file"
+        log_ok "Synced: $file"
+        SYNCED=$((SYNCED + 1))
+    fi
+done
+
+# Handle deleted files
+for file in "${DELETED_UPSTREAM[@]}"; do
+    if [ -f "$file" ]; then
+        rm "$file"
+        log_ok "Removed: $file (deleted upstream)"
+        SYNCED=$((SYNCED + 1))
+    fi
+done
+
+# Remove empty directories
+find skills -type d -empty -delete 2>/dev/null || true
+
+log_ok "Synced $SYNCED files"
+
+# --- Apply Vibe transforms ---
+log_step "Applying Vibe transforms"
+
+TRANSFORMED=0
+while IFS= read -r file; do
+    if apply_transforms "$file"; then
+        TRANSFORMED=$((TRANSFORMED + 1))
+    fi
+done < <(find skills -name "*.md" -type f 2>/dev/null || true)
+
+log_ok "Applied transforms to $TRANSFORMED files"
+
+# --- Show diff ---
+log_step "Review changes"
+git status --short
+echo ""
+git diff --stat
+
+# --- Commit ---
+if [ "$MODE" = "force" ]; then
+    COMMIT_MSG="Sync with upstream duckdb-skills and apply Vibe transforms"
+    git add -A
+    git commit -m "$COMMIT_MSG"
+    log_ok "Committed: $COMMIT_MSG"
+else
+    echo ""
+    read -p "Commit these changes? (y/n): " -n 1 -r
+    echo ""
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        COMMIT_MSG="Sync with upstream duckdb-skills and apply Vibe transforms"
+        git add -A
+        git commit -m "$COMMIT_MSG"
+        log_ok "Committed: $COMMIT_MSG"
+    else
+        log_warn "Changes not committed. Review with 'git diff' and commit manually."
+    fi
+fi
 
 echo ""
-echo "✓ Changes committed"
+echo "=========================================="
+echo "✓ Sync complete!"
+echo "=========================================="
 echo ""
-echo "------------------------------------------"
-echo "Sync complete!"
-echo "------------------------------------------"
-echo ""
-echo "To push to your fork:"
-echo "  git push origin $BRANCH"
+echo "To push to your remote:"
+echo "  git push origin $(git branch --show-current)"
 echo ""
