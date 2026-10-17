@@ -7,7 +7,7 @@ Manually copy the folder for each skill to your home skills folder:
 
 `~/.agents/skills/`
 
-Or use npx to install the kills globally for Vibe to use:
+Or use npx to install the skills globally for Vibe to use:
 
 `npx skills add asloci/duckdb-skills-for-vibe -g -y`
 
@@ -26,31 +26,40 @@ Use /attach-db skill to attach an existing DuckDB file and /query to run some SQ
 ## Includes
 
 ```
-skills/
-├── attach-db/
-│   └── SKILL.md
-├── convert-file/
-│   └── SKILL.md
-├── duckdb-docs/
-│   └── SKILL.md
-├── install-duckdb/
-│   ├── SKILL.md
-├── query/
-│   └── SKILL.md
-├── read-file/
-│   └── SKILL.md
-├── read-memories/
-│   └── SKILL.md
-├── s3-explore/
-│   └── SKILL.md
-├── spatial/
-│   ├── SKILL.md
-│   └── references/
-│       ├── functions.md
-│       └── overture.md
+├── .github/
+│   └── workflows/
+│       └── sync-upstream.yml    # Auto-check upstream, creates Issue when out of sync
+├── .gitignore
+├── LICENSE                       # MIT (from upstream)
+├── README.md
+├── handoff.md                    # Knowledge base document
+├── sync-upstream.sh              # Sync automation script
+├── vibe-transforms.conf          # Claude→Vibe transformation rules
+└── skills/
+    ├── attach-db/
+    │   └── SKILL.md
+    ├── convert-file/
+    │   └── SKILL.md
+    ├── duckdb-docs/
+    │   └── SKILL.md
+    ├── install-duckdb/
+    │   └── SKILL.md
+    ├── query/
+    │   └── SKILL.md
+    ├── read-file/
+    │   └── SKILL.md
+    ├── read-memories/
+    │   └── SKILL.md
+    ├── s3-explore/
+    │   └── SKILL.md
+    └── spatial/
+        ├── SKILL.md
+        └── references/
+            ├── functions.md
+            └── overture.md
 ```
 
-Note: Original README.md file and eval.sh script have been removed.
+Note: Original upstream `README.md` and Claude-specific `eval.sh` have been removed.
 
 ## Keeping in sync with upstream
 
@@ -88,8 +97,18 @@ Transformations are declared in `vibe-transforms.conf`:
 ```
 # Format: DIRECTIVE|file-glob|search|replace
 EXCLUDE|skills/install-duckdb/eval.sh
-REPLACE|skills/read-memories/SKILL.md|.claude/projects|.vibe/logs/session
+
+# read-memories: Vibe log paths differ from Claude
+REPLACE|skills/read-memories/SKILL.md|.claude/projects/*/|.vibe/logs/session/
+REPLACE|skills/read-memories/SKILL.md|.claude/projects/|.vibe/logs/session/
+REPLACE|skills/read-memories/SKILL.md|Claude Code session logs|Vibe session logs
+
+# convert-file: cosmetic text change
+REPLACE|skills/convert-file/SKILL.md|Claude cannot produce natively|Vibe cannot produce natively
+
+# Global replacements (all skill files)
 REPLACE|skills/*/SKILL.md|Claude Code|Vibe
+REPLACE|skills/*/SKILL.md|Claude|Vibe
 ```
 
 To add a new transformation, add a line to `vibe-transforms.conf`.
@@ -105,4 +124,5 @@ To convert to a true fork, you would need to rebase your history onto upstream's
 
 ## Considerations
 
-- The temperature for mistral-medium-3.5 is set to 1.0 by default. Consider modifying the temperature to 0.7 or lower at `~/.vibe/config.toml`
+- The temperature for mistral-medium-3.5 is set to 1.0 by default.
+  Consider modifying the temperature to 0.7 or lower at `~/.vibe/config.toml`.
