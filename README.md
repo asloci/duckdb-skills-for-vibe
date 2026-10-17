@@ -52,13 +52,57 @@ skills/
 
 Note: Original README.md file and eval.sh script have been removed.
 
-## Future update
+## Keeping in sync with upstream
 
-Use the maintenance script:
+This repo tracks [duckdb/duckdb-skills](https://github.com/duckdb/duckdb-skills) (Claude-centric) and applies Vibe-specific modifications automatically.
 
-`./sync-upstream.sh`
+### Quick start
+
+```bash
+# Check if upstream has changes you're missing
+./sync-upstream.sh --check
+
+# Preview what would change (no modifications)
+./sync-upstream.sh --dry-run
+
+# Sync with upstream (interactive)
+./sync-upstream.sh
+
+# Sync without prompts (for automation/CI)
+./sync-upstream.sh --force
+```
+
+### How it works
+
+1. Fetches latest from `upstream/main`
+2. Compares upstream files with local files
+3. Copies new/changed files from upstream
+4. Applies Vibe-specific transforms (defined in `vibe-transforms.conf`)
+5. Removes files that were deleted upstream
+6. Commits the result
+
+### Vibe-specific modifications
+
+Transformations are declared in `vibe-transforms.conf`:
+
+```
+# Format: DIRECTIVE|file-glob|search|replace
+EXCLUDE|skills/install-duckdb/eval.sh
+REPLACE|skills/read-memories/SKILL.md|.claude/projects|.vibe/logs/session
+REPLACE|skills/*/SKILL.md|Claude Code|Vibe
+```
+
+To add a new transformation, add a line to `vibe-transforms.conf`.
+
+### Why not a true fork?
+
+This repo was created by copying files, not via GitHub's fork button. This means:
+- No shared git history with upstream
+- `git merge upstream/main` won't work naturally
+- The sync script handles this by copying files directly
+
+To convert to a true fork, you would need to rebase your history onto upstream's.
 
 ## Considerations
 
-- I’m new to all of this but I plan to keep the original duckdb-skills in sync for vibe-cli (e.g.: Maintain a Vibe-compatible fork)
 - The temperature for mistral-medium-3.5 is set to 1.0 by default. Consider modifying the temperature to 0.7 or lower at `~/.vibe/config.toml`
