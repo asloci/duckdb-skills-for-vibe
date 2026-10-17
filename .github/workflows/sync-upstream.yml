@@ -1,0 +1,85 @@
+name: Check upstream sync
+
+# Runs weekly and on-demand to check if duckdb/duckdb-skills has updates
+# that need to be synced into this repo. Creates an Issue when out of sync.
+
+on:
+  schedule:
+    # Every Monday at 09:00 UTC
+    - cron: '0 9 * * 1'
+  workflow_dispatch: # Allow manual trigger from GitHub UI
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-sync:
+    name: Check upstream sync status
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Full history needed for git operations
+
+      - name: Make sync script executable
+        run: chmod +x sync-upstream.sh
+
+      - name: Check sync status
+        id: sync-check
+        run: ./sync-upstream.sh --check
+        continue-on-error: true # Don't fail the workflow, we handle it below
+
+      - name: Create Issue if out of sync
+        if: steps.sync-check.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const upstreamCommit = '${{ steps.sync-check.outputs.upstream-commit }}';
+            const issueTitle = 'Upstream duckdb-skills has updates';
+            const issueBody = [
+              'The upstream repository [duckdb/duckdb-skills](https://github.com/duckdb/duckdb-skills) has changes that need to be synced.',
+              '',
+              '## Action required',
+              '',
+              '```bash',
+              'git fetch origin',
+              'git checkout main',
+              './sync-upstream.sh',
+              'git push origin main',
+              '```',
+              '',
+              'Or run `./sync-upstream.sh --dry-run` to preview changes first.',
+              '',
+              '---',
+              '_This issue was automatically created by the `Check upstream sync` workflow._'
+            ].join('\n');
+
+            // Check if an open issue with this title already exists
+            const existingIssues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100
+            });
+
+            const alreadyExists = existingIssues.data.some(
+              issue => issue.title === issueTitle
+            );
+
+            if (alreadyExists) {
+              core.info('An open issue for upstream sync already exists. Skipping.');
+              return;
+            }
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: issueTitle,
+              body: issueBody,
+              labels: ['sync', 'upstream', 'automated']
+            });
+
+            core.info('Created issue for upstream sync.');

@@ -288,12 +288,14 @@ if [ "$MODE" = "check" ]; then
     echo "=========================================="
     if [ ${#NEW_FILES[@]} -eq 0 ] && [ ${#CHANGED_FILES[@]} -eq 0 ] && [ ${#DELETED_UPSTREAM[@]} -eq 0 ]; then
         echo "✓ Local repo is in sync with upstream"
+        echo "=========================================="
+        exit 0
     else
         echo "⚠ Local repo is out of sync with upstream"
         echo "  Run './sync-upstream.sh' to sync"
+        echo "=========================================="
+        exit 1
     fi
-    echo "=========================================="
-    exit 0
 fi
 
 # --- Determine if sync is needed ---
