@@ -44,8 +44,8 @@ Transform rule format: `DIRECTIVE|file-glob|search|replace` — see `vibe-transf
 
 ## License
 
-The skill content is MIT — see [LICENSE](LICENSE). A copy ships inside each skill folder, so the notice travels with the skills when installed. The skill content derives from `duckdb/duckdb-skills` (MIT, Stichting DuckDB Foundation).
+The skill content is MIT — see [LICENSE](LICENSE). A copy ships inside each skill folder, so the notice travels with the skills when installed. The skill content derives from `duckdb/duckdb-skills` (MIT, Stichting DuckDB Foundation); its license comes from upstream and stays MIT.
 
-The sync tooling (`sync-upstream.sh`, `vibe-transforms.conf`) is original to this repo and licensed under GPL-3.0-or-later — see [LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt) and the SPDX headers in each file.
+The sync tooling (`sync-upstream.sh`, `vibe-transforms.conf`) is original to this repo and licensed under the ISC license — see [LICENSE-ISC.txt](LICENSE-ISC.txt) and the SPDX headers in each file. ISC and MIT are functionally equivalent permissive licenses, so the whole repo is permissively licensed.
 
 > Note: this repo shares no git history with upstream, so syncing is file-based (`sync-upstream.sh`), not `git merge`.

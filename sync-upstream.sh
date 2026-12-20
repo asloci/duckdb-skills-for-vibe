@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-FileCopyrightText: 2026 Adam Slocinski
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: ISC
 
 # sync-upstream.sh - Sync duckdb-skills-for-vibe with upstream duckdb/duckdb-skills
 #
