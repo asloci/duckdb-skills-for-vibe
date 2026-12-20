@@ -44,6 +44,6 @@ Transform rule format: `DIRECTIVE|file-glob|search|replace` — see `vibe-transf
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The skill content derives from `duckdb/duckdb-skills` (MIT, Stichting DuckDB Foundation); the sync tooling is original to this repo.
+MIT — see [LICENSE](LICENSE). A copy ships inside each skill folder, so the notice travels with the skills when installed. The skill content derives from `duckdb/duckdb-skills` (MIT, Stichting DuckDB Foundation); the sync tooling is original to this repo.
 
 > Note: this repo shares no git history with upstream, so syncing is file-based (`sync-upstream.sh`), not `git merge`.
