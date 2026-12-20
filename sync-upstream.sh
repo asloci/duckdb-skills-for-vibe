@@ -126,7 +126,9 @@ transform_content() {
             local search_esc replace_esc
             search_esc=$(printf '%s' "$search" | sed 's/[.[\*^$()+?{|&/]/\\&/g')
             replace_esc=$(printf '%s' "$replace" | sed 's/[&/|]/\\&/g')
-            content=$(printf '%s' "$content" | sed "s|$search_esc|$replace_esc|g")
+            # Sentinel preserves trailing newlines through command substitution
+            content=$(printf '%s' "$content" | sed "s|$search_esc|$replace_esc|g"; printf x)
+            content=${content%x}
         fi
     done
 
@@ -138,10 +140,12 @@ apply_transforms() {
     local file="$1"
     local modified=false
     local content
-
-    content=$(cat "$file")
+    # Sentinel preserves trailing newlines through command substitution
+    content=$(cat "$file"; printf x)
+    content=${content%x}
     local transformed
-    transformed=$(transform_content "$content" "$file")
+    transformed=$(transform_content "$content" "$file"; printf x)
+    transformed=${transformed%x}
 
     if [ "$content" != "$transformed" ]; then
         printf '%s' "$transformed" > "$file"
