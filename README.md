@@ -1,116 +1,49 @@
 # duckdb-skills-for-vibe
-[DuckDB skills](https://github.com/duckdb/duckdb-skills) are Claude-centric, and there’s nothing wrong with that. This repo contains versions of the skills modified for Mistral’s Vibe, where applicable.
+
+[DuckDB skills](https://github.com/duckdb/duckdb-skills) are Claude-centric, and there’s nothing wrong with that. This repo contains the same skills modified for [Mistral Vibe](https://github.com/mistralai/mistral-vibe), generated from upstream by `sync-upstream.sh` and the rules in `vibe-transforms.conf`.
 
 ## Install
 
-Manually copy the folder for each skill to your home skills folder:
+```bash
+npx skills add asloci/duckdb-skills-for-vibe -g -y
+```
 
-`~/.agents/skills/`
+Or copy manually: `cp -r skills/* ~/.agents/skills/`
 
-Or use npx to install the skills globally for Vibe to use:
+## Update
 
-`npx skills add asloci/duckdb-skills-for-vibe -g -y`
+Re-run the install command to get the latest version (or `npx skills update` to update all your installed skills at once), then reload Vibe so it picks them up:
+
+```bash
+npx skills add asloci/duckdb-skills-for-vibe -g -y
+```
+
+Then run `/reload` in Vibe.
 
 ## Example usage
 
-Launch Vibe-CLI:
-
-`vibe`
-
-Use /attach-db skill to attach an existing DuckDB file and /query to run some SQL on one of the tables:
-
-`/attach-db /path/to/your-database.duckdb`
-
-`/query SELECT * FROM my_table LIMIT 10`
-
-## Includes
+Launch Vibe with `vibe`, then attach a database and query it:
 
 ```
-├── .github/
-│   └── workflows/
-│       └── sync-upstream.yml    # Auto-check upstream, creates Issue when out of sync
-├── .gitignore
-├── LICENSE                       # MIT (from upstream)
-├── README.md
-├── handoff.md                    # Knowledge base document
-├── sync-upstream.sh              # Sync automation script
-├── vibe-transforms.conf          # Claude→Vibe transformation rules
-└── skills/
-    ├── attach-db/
-    │   └── SKILL.md
-    ├── convert-file/
-    │   └── SKILL.md
-    ├── duckdb-docs/
-    │   └── SKILL.md
-    ├── install-duckdb/
-    │   └── SKILL.md
-    ├── query/
-    │   └── SKILL.md
-    ├── read-file/
-    │   └── SKILL.md
-    ├── read-memories/
-    │   └── SKILL.md
-    ├── s3-explore/
-    │   └── SKILL.md
-    └── spatial/
-        ├── SKILL.md
-        └── references/
-            ├── functions.md
-            └── overture.md
+/attach-db /path/to/your-database.duckdb
+/query SELECT * FROM my_table LIMIT 10
 ```
 
-Note: Original upstream `README.md` and Claude-specific `eval.sh` have been removed.
+## For maintainers
 
-## Keeping in sync with upstream
-
-This repo tracks [duckdb/duckdb-skills](https://github.com/duckdb/duckdb-skills) (Claude-centric) and applies Vibe-specific modifications automatically.
-
-### Quick start
+The files in `skills/` are **generated**. Don’t edit them by hand — manual edits are overwritten on the next sync. To change how skills are adapted, add a rule to `vibe-transforms.conf` and re-run the sync:
 
 ```bash
-# Check if upstream has changes you're missing
-./sync-upstream.sh --check
-
-# Preview what would change (no modifications)
-./sync-upstream.sh --dry-run
-
-# Sync with upstream (interactive)
-./sync-upstream.sh
-
-# Sync without prompts (for automation/CI)
-./sync-upstream.sh --force
+./sync-upstream.sh --check    # is upstream ahead?
+./sync-upstream.sh --dry-run  # preview what would change
+./sync-upstream.sh            # sync (interactive)
+git push origin main          # publish, so installs get the update
 ```
 
-### How it works
+Transform rule format: `DIRECTIVE|file-glob|search|replace` — see `vibe-transforms.conf` for examples.
 
-1. Fetches latest from `upstream/main`
-2. Compares upstream files with local files
-3. Copies new/changed files from upstream
-4. Applies Vibe-specific transforms (defined in `vibe-transforms.conf`)
-5. Removes files that were deleted upstream
-6. Commits the result
+## License
 
-### Vibe-specific modifications
-
-Transformations are declared in `vibe-transforms.conf`:
-
-```
-# Format: DIRECTIVE|file-glob|search|replace
-EXCLUDE|skills/install-duckdb/eval.sh
-
-# read-memories: Vibe log paths differ from Claude
-REPLACE|skills/read-memories/SKILL.md|.claude/projects/*/|.vibe/logs/session/
-REPLACE|skills/read-memories/SKILL.md|.claude/projects/|.vibe/logs/session/
-REPLACE|skills/read-memories/SKILL.md|Claude Code session logs|Vibe session logs
-
-# convert-file: cosmetic text change
-REPLACE|skills/convert-file/SKILL.md|Claude cannot produce natively|Vibe cannot produce natively
-
-# Global replacements (all skill files)
-REPLACE|skills/*/SKILL.md|Claude Code|Vibe
-REPLACE|skills/*/SKILL.md|Claude|Vibe
-```
-
-To add a new transformation, add a line to `vibe-transforms.conf`.
+MIT — see [LICENSE](LICENSE). The skill content derives from `duckdb/duckdb-skills` (MIT, Stichting DuckDB Foundation); the sync tooling is original to this repo.
 
 > Note: this repo shares no git history with upstream, so syncing is file-based (`sync-upstream.sh`), not `git merge`.
