@@ -30,7 +30,7 @@ If not found, tell the user:
 > - Windows: `winget install DuckDB.cli`
 > - or, in a Python virtual environment instead of system-wide: `pip install duckdb-cli` or `uv pip install duckdb-cli`
 >
-> Then re-run `/duckdb-skills:install-duckdb`.
+> Then re-run `/install-duckdb`.
 
 Stop if DuckDB is not found.
 
