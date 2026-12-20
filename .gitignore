@@ -56,3 +56,6 @@ venv/
 # Temporary files
 *.tmp
 *.temp
+
+# Local working notes (kept on disk, not published)
+handoff.md
